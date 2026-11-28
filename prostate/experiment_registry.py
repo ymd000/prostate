@@ -677,9 +677,7 @@ def _load_existing_records(registry_dir: Path) -> dict[str, dict[str, Any]]:
 
 
 def _flatten_iou(primary: dict[str, Any] | None) -> dict[str, Any]:
-    if not primary:
-        return {}
-    iou = primary.get("primary_case_mean_iou") or {}
+    iou = (primary or {}).get("primary_case_mean_iou") or {}
     return {f"iou_{c}": iou.get(c) for c in CLASSES}
 
 
@@ -749,29 +747,31 @@ def _folds_csv_rows(record: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def _union_fieldnames(rows: list[dict[str, Any]], fallback: list[str]) -> list[str]:
+    fieldnames: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        for key in row:
+            if key not in seen:
+                seen.add(key)
+                fieldnames.append(key)
+    return fieldnames or fallback
+
+
 def _write_csvs(registry_dir: Path, records: dict[str, dict[str, Any]]) -> None:
     exp_rows = [_experiments_csv_row(r) for r in records.values()]
     fold_rows: list[dict[str, Any]] = []
     for r in records.values():
         fold_rows.extend(_folds_csv_rows(r))
-    exp_fieldnames = (
-        list(exp_rows[0].keys())
-        if exp_rows
-        else [
-            "experiment_id",
-            "source_id",
-            "status",
-        ]
-    )
+    exp_fieldnames = _union_fieldnames(exp_rows, fallback=["experiment_id", "source_id", "status"])
     with (registry_dir / "experiments.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=exp_fieldnames)
         writer.writeheader()
         for row in sorted(exp_rows, key=lambda r: r["experiment_id"]):
             writer.writerow(row)
-    fold_fieldnames = (
-        list(fold_rows[0].keys())
-        if fold_rows
-        else [
+    fold_fieldnames = _union_fieldnames(
+        fold_rows,
+        fallback=[
             "experiment_id",
             "fold",
             "foreground_macro_iou",
@@ -781,7 +781,7 @@ def _write_csvs(registry_dir: Path, records: dict[str, dict[str, Any]]) -> None:
             "final_online_foreground_macro_iou",
             "train_side_foreground_macro_iou",
             *[f"train_iou_{c}" for c in CLASSES],
-        ]
+        ],
     )
     with (registry_dir / "folds.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fold_fieldnames)

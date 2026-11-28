@@ -395,6 +395,24 @@ def test_csv_and_html_numbers_match_json(tmp_path):
     assert "<!DOCTYPE html>" in html
 
 
+def test_mixed_no_evaluation_and_evaluated_runs_write_csv(tmp_path):
+    source_root = tmp_path / "src"
+    source_root.mkdir()
+    # An experiment without any metrics file (name sorts before the evaluated one).
+    exp = _make_full_grid_experiment(source_root, "aaa-noeval")
+    (exp / "oof_metrics.json").unlink()
+    _make_full_grid_experiment(source_root, "zzz-evaluated")
+    registry = tmp_path / "registry"
+    collect_results(
+        source_root, source_id="local", registry_dir=registry, now="2026-11-28T00:00:00Z"
+    )
+    with (registry / "experiments.csv").open() as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+        assert "iou_non_cancer" in reader.fieldnames
+    assert {r["experiment_name"] for r in rows} == {"aaa-noeval", "zzz-evaluated"}
+
+
 def test_incomplete_and_missing_metrics_recorded_without_guessing(tmp_path):
     source_root = tmp_path / "src"
     source_root.mkdir()
