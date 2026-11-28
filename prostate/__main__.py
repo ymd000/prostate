@@ -15,6 +15,7 @@ from prostate.config import (
     ArchiveEvaluationConfig,
     Config,
 )
+from prostate.experiment_registry import collect_results
 from prostate.inference import predict_image
 from prostate.pipeline import (
     evaluate_archive_checkpoint,
@@ -207,6 +208,22 @@ def main(argv: list[str] | None = None):
     thumbnails.add_argument(
         "--image-id", action="append", help="Only render this image (repeatable)"
     )
+    collect = commands.add_parser(
+        "collect-results",
+        help="Collect experiment results from a directory or archive into a portable registry",
+    )
+    collect.add_argument(
+        "--input", type=Path, required=True, help="Directory, .zip or .tar.gz with experiments"
+    )
+    collect.add_argument(
+        "--source-id", required=True, help="Identifier of the environment the input came from"
+    )
+    collect.add_argument(
+        "--registry-dir",
+        type=Path,
+        default=Path("outputs/experiment-registry"),
+        help="Destination directory for the registry JSON/CSV/HTML",
+    )
     predict = commands.add_parser("predict", help="Predict a JPEG using a fold checkpoint")
     predict.add_argument("image", type=Path)
     predict.add_argument("--checkpoint", type=Path, required=True)
@@ -248,6 +265,25 @@ def main(argv: list[str] | None = None):
                         for key in ("complete", "output_dir", "folds_evaluated", "missing_folds")
                     },
                     indent=2,
+                )
+            )
+            return
+        if args.command == "collect-results":
+            report = collect_results(args.input, args.source_id, args.registry_dir)
+            print(
+                json.dumps(
+                    {
+                        "registry_dir": report["registry_dir"],
+                        "discovered": len(report["discovered"]),
+                        "created": len(report["created"]),
+                        "updated": len(report["updated"]),
+                        "revisions": len(report["revisions"]),
+                        "reevaluations": len(report["reevaluations"]),
+                        "skipped": len(report["skipped"]),
+                        "warnings": report["warnings"],
+                    },
+                    indent=2,
+                    ensure_ascii=False,
                 )
             )
             return

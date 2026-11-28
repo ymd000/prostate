@@ -717,6 +717,51 @@ PNGは可逆圧縮なので、JPEGへの変更自体で細部は増えません�
 白（0%）から赤（100%）で表します。背景の誤分類も含みます。
 元の画像・マスク・OOF配列・評価JSONは変更しません。
 
+## 実験記録・比較
+
+`collect-results` サブコマンドで、他環境から持ち込んだ結果や手元の `outputs/` を
+単一のレジストリへ取り込みます。各実験の `experiment.json` を正本とし、
+`experiments.csv`・`folds.csv`・`comparison.html`・`import_report.json` を生成します。
+元ファイルを変更せず、画像・checkpoint・tokenキャッシュは読みません。
+
+```bash
+# SSH先から持ち込んだZIP・tar.gzを取り込む
+uv run python -m prostate collect-results \
+  --input prostate-summaries-20261128.zip \
+  --source-id prism-gpu \
+  --registry-dir outputs/experiment-registry
+
+# 手元のoutputs配下を取り込む
+uv run python -m prostate collect-results \
+  --input outputs \
+  --source-id local \
+  --registry-dir outputs/experiment-registry
+```
+
+再取り込みは同じ `--source-id` を指定すれば `experiments/<id>.json` を
+in-placeで更新します（途中→完了への更新・新しい結果の追記）。
+学習設定が食い違う場合は黙って上書きせず、`<id>__rev2.json` として別ファイルに保存し、
+`import_report.json` に `revisions` として記録します。
+サブディレクトリの再評価（`evaluation_config.json` を持つ）は、
+元の評価を保ったまま別エントリ（`<id>__eval-<sub>.json`）として追加します。
+同じディレクトリ名でも `--source-id` が違えば別実験として扱います。
+
+`comparison.html` はデータを内包した単独ファイルで、ブラウザで直接開けます。
+外部通信・CDNを必要とせず、保存元環境・sampling方式・crop開始位置の刻み・
+評価種別・完了状況などで並べ替え・絞り込みでき、2実験を選ぶと
+方法・条件・結果の差を表示します。hold-outとCVは別評価として並べ、
+単一の総合順位は作りません。
+
+主な区別の表現（`experiment.json` の `sampling` フィールド）:
+
+- `full_grid_v1`: 全グリッド巡回。`crop_start_step_px` は patch_size と等しい。
+- `archive_random_v1`: 任意位置のランダムcrop。`crop_start_step_px` が候補の刻み（1 または 16）。
+- `legacy_random_pre_v1`: 旧CV実装のランダムサンプリング（`samples_per_epoch` のみ記録）。
+
+既存設定から確定できない項目は `unknowns` に列挙して現在値で推測補完せず、
+互換処理で補完した場合はその根拠を付記します（例: `crop_start_step` が
+欠けている旧archiveは、元コードの初期値である 1 を使って補完します）。
+
 ## コードとテスト
 
 `prostate/` は `config.py`、`data.py`、`folds.py`、`model.py`、`train.py`、
