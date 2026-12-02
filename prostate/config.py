@@ -20,18 +20,31 @@ ARCHIVE_BATCH_SIZES = {256: 32, 512: 8, 768: 4}
 
 
 @dataclass(frozen=True)
+class EncoderSpec:
+    token_dim: int
+    token_size: int
+    patch_size: int
+
+
+ENCODER_SPECS = {
+    "gigapath-flash": EncoderSpec(token_dim=384, token_size=16, patch_size=256),
+    "uni2": EncoderSpec(token_dim=1536, token_size=14, patch_size=224),
+}
+
+
+@dataclass(frozen=True)
 class Config:
     data_dir: Path = Path("data/completed")
     cache_dir: Path = Path("outputs/cache")
     run_dir: Path = Path("outputs/unet-baseline")
-    token_dir: Path = Path("outputs/tokens")
+    token_dir: Path | None = None
     encoder: str = "none"
     n_splits: int = 5
     holdout_case_id: str | None = None
     seed: int = 42
     epochs: int = 20
     patch_sampling: str = field(default="full_grid_v1", init=False)
-    patch_size: int = 256
+    patch_size: int | None = None
     halo: int = 32
     batch_size: int = 1
     base_channels: int = 32
@@ -46,6 +59,17 @@ class Config:
     cpu_threads: int = 4
 
     def __post_init__(self):
+        if self.encoder not in ("none", *ENCODER_SPECS):
+            raise ValueError("encoder must be none, gigapath-flash or uni2")
+        spec = ENCODER_SPECS.get(self.encoder)
+        if self.patch_size is None:
+            object.__setattr__(self, "patch_size", spec.patch_size if spec else 256)
+        if self.token_dir is None:
+            object.__setattr__(
+                self,
+                "token_dir",
+                Path("outputs/tokens-uni2" if self.encoder == "uni2" else "outputs/tokens"),
+            )
         for name in ("epochs", "batch_size", "base_channels", "cpu_threads"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be positive")
@@ -57,8 +81,9 @@ class Config:
             raise ValueError(
                 "holdout_case_id must be a nonempty case ID before the first underscore"
             )
-        if self.patch_size < 16 or self.patch_size % 16:
-            raise ValueError("patch_size must be a positive multiple of 16")
+        token_size = spec.token_size if spec else 16
+        if self.patch_size < token_size or self.patch_size % token_size:
+            raise ValueError(f"patch_size must be a positive multiple of {token_size}")
         if not 0 <= self.halo < self.patch_size / 2:
             raise ValueError("halo must satisfy 0 <= halo < patch_size / 2")
         if self.learning_rate <= 0 or self.weight_decay < 0:
@@ -67,8 +92,6 @@ class Config:
             raise ValueError("num_workers and seed must be nonnegative")
         if self.device not in ("auto", "cpu", "cuda"):
             raise ValueError("device must be auto, cpu or cuda")
-        if self.encoder not in ("none", "gigapath-flash"):
-            raise ValueError("encoder must be none or gigapath-flash")
         if self.class_weighting not in ("none", "inverse-sqrt"):
             raise ValueError("class_weighting must be none or inverse-sqrt")
         if self.normalization not in ("group", "none"):

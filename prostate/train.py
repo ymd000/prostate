@@ -9,7 +9,7 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
-from prostate.config import ArchiveConfig, Config
+from prostate.config import ENCODER_SPECS, ArchiveConfig, Config
 from prostate.data import NUM_CLASSES, PatchDataset, Sample
 from prostate.loss import prepare_cross_entropy
 from prostate.model import TokenDecoder, UNet
@@ -141,8 +141,13 @@ def train_token_fold(
     seed = config.seed + fold
     seed_training(seed)
     torch.set_num_threads(config.cpu_threads)
-    model = TokenDecoder(NUM_CLASSES, config.base_channels, config.normalization).to(device)
-    dataset = TokenPatchDataset(samples, config.token_dir, config.patch_size, seed)
+    spec = ENCODER_SPECS[config.encoder]
+    model = TokenDecoder(
+        NUM_CLASSES, config.base_channels, config.normalization, spec.token_dim, spec.token_size
+    ).to(device)
+    dataset = TokenPatchDataset(
+        samples, config.token_dir, config.patch_size, seed, encoder=config.encoder
+    )
     loader = training_loader(dataset, config, fold, device)
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay
@@ -193,6 +198,8 @@ def train_token_fold(
             "num_classes": NUM_CLASSES,
             "base_channels": config.base_channels,
             "normalization": config.normalization,
+            "token_dim": spec.token_dim,
+            "token_size": spec.token_size,
         },
         "encoder": config.encoder,
         "precision": str(amp_dtype),

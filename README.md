@@ -200,6 +200,48 @@ checkpointにはdecoderの重みを保存し、推論時にGigaPath-Flashを読�
 特徴抽出では既存のh5を再利用します。入力画像やpatchサイズを変える場合は、
 別の `--token-dir` を指定して再抽出し、学習時にも同じ保存先を指定してください。
 
+### 凍結UNI2（wsi-toolbox経由）
+
+`--encoder uni2` で、`wsi-toolbox` の `get_tile_preset("uni2")` を使って
+UNI2-hを読み込みます。モデル生成とRGBの正規化設定はプリセットを利用し、
+`forward_features` から空間tokenを取り出す処理をsegmentation用にラップしています。
+encoderは凍結し、学習するのはCNN decoderです。
+
+標準入力は224×224pxです。元画像から224pxで切り出し、リサイズせずに入力します。
+CLSと8個のregister tokenを除外し、ViT内部の14×14pxパッチに対応する
+16×16×1536の空間特徴を保存します。
+decoderは1536チャンネルを受け取り、既存と同じ4段の拡大後、
+5クラスlogitsをbilinear補間で224×224pxへ合わせます。
+
+初回は[UNI2のHugging Faceページ](https://huggingface.co/MahmoodLab/UNI2-h)で
+利用承認を得てから、実行するマシンで認証します。
+
+```bash
+# 事前学習済み重みもoutputs内に保存
+export HF_HUB_CACHE="$PWD/outputs/cache/huggingface/hub"
+uv run hf auth login
+
+# 凍結encoderで全画像の特徴を抽出
+uv run python -m prostate extract --encoder uni2 --device cuda \
+  --extract-batch-size 1
+
+# 同じ固定症例単位5-foldでdecoderを学習・OOF評価
+uv run python -m prostate cv --encoder uni2 --device cuda \
+  --run-dir outputs/uni2-224-cv
+```
+
+`--patch-size` の既定値はUNI2では224、U-NetとGigaPath-Flashでは従来どおり256です。
+UNI2の特徴保存先は既定で `outputs/tokens-uni2/` となります。
+`--token-dir` を明示した場合は、特徴抽出と学習の両方に同じ値を指定してください。
+H5のencoder名・入力サイズ・token形状・画像サイズ・座標を検証し、
+GigaPathの特徴や異なるサイズの特徴を誤って再利用することを防ぎます。
+
+UNI2で入力を変更する場合は14の倍数を使います（例：448pxなら32×32 tokens）。
+その際は新しい `--token-dir` と `--run-dir` を指定します。
+checkpointにはencoder名、tokenの次元数と画素間隔も保存するため、
+`predict`・`evaluate`・`evaluate-train`・`--resume` は保存されたUNI2の設定を使います。
+主指標と分割方法は既存と共通の、OOF症例平均foreground macro IoU・症例単位5-foldです。
+
 ### 大きい入力での比較（1024px）
 
 現在利用している `wsi-toolbox` のGigaPath-Flashは `dynamic_img_size=True` です。

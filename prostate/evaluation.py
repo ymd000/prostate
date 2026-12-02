@@ -85,9 +85,11 @@ def _infer_missing(
                 f"Fold {fold}: inferring {len(missing)} image(s) for missing archive metrics on {device}; training will not run"
             )
             if checkpoint["architecture"] == "token_decoder_v1" and encoder_bundle is None:
-                from prostate.extractor import load_gigapath_flash
+                from prostate.extractor import load_encoder
 
-                encoder_bundle = load_gigapath_flash(device)
+                encoder_bundle = load_encoder(
+                    checkpoint["config"].get("encoder", "gigapath-flash"), device
+                )
             bundle = encoder_bundle if checkpoint["architecture"] == "token_decoder_v1" else None
             model = load_checkpoint_model(checkpoint, device)
             for sample in tqdm(missing, desc=f"Fold {fold} {split} inference"):

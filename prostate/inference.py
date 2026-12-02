@@ -8,6 +8,7 @@ from PIL import Image
 
 from prostate.archive_metrics import ArchiveMetrics, save_archive_prediction_metrics
 from prostate.data import NUM_CLASSES, Sample, cached_arrays, image_tensor, open_image, read_tile
+from prostate.extractor import spatial_token_map
 from prostate.model import TokenDecoder, UNet
 from prostate.precision import resolve_precision
 
@@ -15,7 +16,7 @@ PALETTE = [0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 255, 0, 255, 0, 0] + [0] * (768 - 15)
 
 
 def tile_positions(height: int, width: int, patch_size: int, halo: int):
-    if patch_size < 16 or not 0 <= halo < patch_size / 2:
+    if patch_size < 1 or not 0 <= halo < patch_size / 2:
         raise ValueError("Invalid patch_size or halo")
     core = patch_size - 2 * halo
     for top in range(0, height, core):
@@ -95,7 +96,7 @@ def predict_tiled_with_encoder(
     amp_dtype: str = "auto",
     target: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Encode each tile with gigapath-flash then decode to class labels."""
+    """Encode each tile with its frozen preset, then decode to class labels."""
     height, width = rgb.shape[:2]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_suffix(".partial.npy")
@@ -118,11 +119,7 @@ def predict_tiled_with_encoder(
                 x = image_tensor(tile).unsqueeze(0).to(device)
                 x = (x - mean_t) / std_t
                 with torch.autocast(device.type, dtype=autocast_dtype, enabled=amp_enabled):
-                    all_tokens = encoder.forward_features(x)  # (1, 1+N, D)
-                    patch_tokens = all_tokens[:, 1:, :].float()  # (1, N, D)
-                    n = patch_tokens.shape[1]
-                    grid = int(n**0.5)
-                    token_map = patch_tokens.reshape(1, grid, grid, -1).permute(0, 3, 1, 2)
+                    token_map = spatial_token_map(encoder, x).float()
                     logits = decoder(token_map)
                 if not torch.isfinite(logits).all():
                     raise RuntimeError("Non-finite logits during tiled inference")
@@ -260,9 +257,9 @@ def predict_image(
     elif architecture in ("unet_v1", "unet_groupnorm_v2"):
         labels = predict_tiled(model, rgb, npy_path, size, context, device, **amp_kwargs)
     elif architecture == "token_decoder_v1":
-        from prostate.extractor import load_gigapath_flash
+        from prostate.extractor import load_encoder
 
-        encoder, mean, std = load_gigapath_flash(device)
+        encoder, mean, std = load_encoder(settings.get("encoder", "gigapath-flash"), device)
         labels = predict_tiled_with_encoder(
             encoder, mean, std, model, rgb, npy_path, size, context, device, **amp_kwargs
         )

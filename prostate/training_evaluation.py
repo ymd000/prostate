@@ -244,9 +244,11 @@ def evaluate_training_run(
         training = [sample for sample in samples if assignments[sample.image_id] != fold]
         validate_checkpoint_split(checkpoint, training, fold)
         if checkpoint["architecture"] == "token_decoder_v1" and encoder_bundle is None:
-            from prostate.extractor import load_gigapath_flash
+            from prostate.extractor import load_encoder
 
-            encoder_bundle = load_gigapath_flash(device)
+            encoder_bundle = load_encoder(
+                checkpoint["config"].get("encoder", "gigapath-flash"), device
+            )
         model = load_checkpoint_model(checkpoint, device)
         bundle = encoder_bundle if checkpoint["architecture"] == "token_decoder_v1" else None
         evaluate_training_fold(

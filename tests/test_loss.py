@@ -111,6 +111,8 @@ def test_cv_weight_calculation_uses_training_split_without_optimization(
         for item in (training, held_out):
             (config.token_dir / f"{item.image_id}.h5").touch()
         monkeypatch.setattr("prostate.extractor.load_gigapath_flash", lambda device: (None, [], []))
+        # This test stops at class-weight preparation, before feature IO or optimization.
+        monkeypatch.setattr("prostate.pipeline.validate_token_cache", lambda *args: None)
 
     class LossPrepared(Exception):
         pass

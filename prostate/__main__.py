@@ -11,6 +11,7 @@ from prostate.config import (
     ARCHIVE_MODELS,
     DEFAULT_HOLDOUT_CASE_ID,
     DEFAULT_HOLDOUT_RUN_DIR,
+    ENCODER_SPECS,
     ArchiveConfig,
     ArchiveEvaluationConfig,
     Config,
@@ -42,7 +43,6 @@ def _training_arguments(parser: argparse.ArgumentParser, include_folds: bool = T
     for name in (
         "seed",
         "epochs",
-        "patch_size",
         "halo",
         "batch_size",
         "base_channels",
@@ -52,6 +52,9 @@ def _training_arguments(parser: argparse.ArgumentParser, include_folds: bool = T
         parser.add_argument(
             f"--{name.replace('_', '-')}", type=int, default=getattr(defaults, name)
         )
+    parser.add_argument(
+        "--patch-size", type=int, help="RGB tile size (default: UNI2=224; other models=256)"
+    )
     for name in ("learning_rate", "weight_decay"):
         parser.add_argument(
             f"--{name.replace('_', '-')}", type=float, default=getattr(defaults, name)
@@ -64,8 +67,12 @@ def _training_arguments(parser: argparse.ArgumentParser, include_folds: bool = T
     parser.add_argument(
         "--amp-dtype", choices=("auto", "bfloat16", "float16"), default=defaults.amp_dtype
     )
-    parser.add_argument("--token-dir", type=Path, default=defaults.token_dir)
-    parser.add_argument("--encoder", choices=("none", "gigapath-flash"), default=defaults.encoder)
+    parser.add_argument(
+        "--token-dir",
+        type=Path,
+        help="Feature cache (default: UNI2=outputs/tokens-uni2; others=outputs/tokens)",
+    )
+    parser.add_argument("--encoder", choices=("none", *ENCODER_SPECS), default=defaults.encoder)
     parser.add_argument(
         "--class-weighting",
         choices=("none", "inverse-sqrt"),
@@ -135,9 +142,10 @@ def main(argv: list[str] | None = None):
     prepare = commands.add_parser("prepare", help="Cache RGB/labels and save case-level folds")
     _training_arguments(prepare)
     extract = commands.add_parser(
-        "extract", help="Run gigapath-flash on cached images to build token h5"
+        "extract", help="Run a frozen wsi-toolbox encoder to build spatial token h5"
     )
     _training_arguments(extract)
+    extract.set_defaults(encoder="gigapath-flash")
     extract.add_argument(
         "--extract-batch-size", type=int, default=8, help="Encoder forward-pass batch size"
     )

@@ -63,21 +63,30 @@ class UNet(nn.Module):
 
 
 class TokenDecoder(nn.Module):
-    """Upsampling decoder that takes gigapath-flash patch tokens as input.
+    """Upsampling decoder for frozen spatial tokens, including UNI2's 14px tokens.
 
-    Input:  (B, TOKEN_DIM, grid, grid)  e.g. (B, 384, 16, 16) for 256×256 patches
-    Output: (B, num_classes, H, W)      e.g. (B, 5, 256, 256)
+    Input:  (B, token_dim, rows, columns)
+    Output: (B, num_classes, rows * token_size, columns * token_size)
+    Defaults preserve the existing 384-channel, 16px GigaPath decoder.
     """
 
     TOKEN_DIM = 384
 
-    def __init__(self, num_classes: int = 5, base_channels: int = 32, normalization: str = "group"):
+    def __init__(
+        self,
+        num_classes: int = 5,
+        base_channels: int = 32,
+        normalization: str = "group",
+        token_dim: int = 384,
+        token_size: int = 16,
+    ):
         super().__init__()
-        if num_classes < 2 or base_channels < 1:
-            raise ValueError("num_classes >= 2 and base_channels >= 1 are required")
-        # channel schedule: TOKEN_DIM → 256 → 128 → 64 → 32
+        if num_classes < 2 or min(base_channels, token_dim, token_size) < 1:
+            raise ValueError("num_classes >= 2 and positive channel/token sizes are required")
+        self.token_size = token_size
+        # channel schedule: token_dim → 256 → 128 → 64 → 32
         channels = [base_channels * 2**i for i in range(4)]  # [32, 64, 128, 256]
-        in_ch = [self.TOKEN_DIM] + list(reversed(channels[1:]))  # [384, 256, 128, 64]
+        in_ch = [token_dim] + list(reversed(channels[1:]))
         out_ch = list(reversed(channels))  # [256, 128, 64, 32]
         self.upsamples = nn.ModuleList(
             nn.ConvTranspose2d(ic, oc, 2, stride=2) for ic, oc in zip(in_ch, out_ch)
@@ -90,4 +99,12 @@ class TokenDecoder(nn.Module):
         x = tokens
         for upsample, decoder in zip(self.upsamples, self.decoders):
             x = decoder(upsample(x))
-        return self.head(x)
+        logits = self.head(x)
+        if self.token_size != 16:
+            logits = F.interpolate(
+                logits,
+                size=(tokens.shape[-2] * self.token_size, tokens.shape[-1] * self.token_size),
+                mode="bilinear",
+                align_corners=False,
+            )
+        return logits

@@ -10,7 +10,7 @@ import torch
 from tqdm import tqdm
 
 from prostate.archive_metrics import archive_prediction_current
-from prostate.config import ArchiveConfig, ArchiveEvaluationConfig, Config
+from prostate.config import ENCODER_SPECS, ArchiveConfig, ArchiveEvaluationConfig, Config
 from prostate.data import CLASS_NAMES, Sample, prepare_dataset
 from prostate.evaluation import evaluate_prediction, evaluate_run
 from prostate.folds import (
@@ -22,6 +22,7 @@ from prostate.folds import (
 )
 from prostate.inference import load_checkpoint_model, predict_sample, save_label_png
 from prostate.precision import resolve_precision
+from prostate.token_data import validate_token_cache
 from prostate.train import resolve_device, train_fold, train_token_fold
 from prostate.training_evaluation import (
     collect_training_reports,
@@ -106,9 +107,14 @@ def prepare_run(config: Config | ArchiveConfig) -> tuple[list[Sample], dict[str,
 def extract_run(config: Config, batch_size: int = 8):
     from prostate.extractor import extract_dataset
 
+    if config.encoder not in ENCODER_SPECS:
+        raise ValueError("extract requires --encoder gigapath-flash or --encoder uni2")
     samples = prepare_dataset(config.data_dir, config.cache_dir)
     device = resolve_device(config.device)
-    extract_dataset(samples, config.token_dir, config.patch_size, batch_size, device)
+    torch.set_num_threads(config.cpu_threads)
+    extract_dataset(
+        samples, config.token_dir, config.patch_size, batch_size, device, config.encoder
+    )
 
 
 def run_cv(
@@ -145,13 +151,15 @@ def _run_splits(config: Config | ArchiveConfig, selected: list[int], resume: boo
     split = prediction_split(config.to_dict())
 
     encoder_bundle = None
-    if config.encoder == "gigapath-flash":
-        from prostate.extractor import load_gigapath_flash
+    if config.encoder in ENCODER_SPECS:
+        from prostate.extractor import load_encoder
 
+        token_samples = [
+            sample for sample in samples if split != "holdout" or assignment[sample.image_id] != 0
+        ]
         missing = [
             sample.image_id
-            for sample in samples
-            if split != "holdout" or assignment[sample.image_id] != 0
+            for sample in token_samples
             if not (config.token_dir / f"{sample.image_id}.h5").exists()
         ]
         if missing:
@@ -159,7 +167,14 @@ def _run_splits(config: Config | ArchiveConfig, selected: list[int], resume: boo
                 f"{len(missing)} token file(s) missing (e.g. {missing[0]}.h5). "
                 "Run 'python -m prostate extract' first."
             )
-        encoder_bundle = load_gigapath_flash(device)
+        for sample in token_samples:
+            validate_token_cache(
+                sample,
+                config.token_dir / f"{sample.image_id}.h5",
+                config.patch_size,
+                config.encoder,
+            )
+        encoder_bundle = load_encoder(config.encoder, device)
 
     for fold in selected:
         training = [sample for sample in samples if assignment[sample.image_id] != fold]
@@ -220,7 +235,7 @@ def _run_splits(config: Config | ArchiveConfig, selected: list[int], resume: boo
             from prostate.archive_train import train_archive_fold
 
             model = train_archive_fold(training, config, fold, device)
-        elif config.encoder == "gigapath-flash":
+        elif config.encoder in ENCODER_SPECS:
             model = train_token_fold(training, config, fold, device)
         else:
             model = train_fold(training, config, fold, device)
