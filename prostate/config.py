@@ -1,6 +1,7 @@
 """Configuration shared by the training and OOF pipeline."""
 
 from dataclasses import asdict, dataclass, field
+from math import isfinite
 from pathlib import Path
 
 DEFAULT_HOLDOUT_CASE_ID = "15-1428"
@@ -55,6 +56,11 @@ class Config:
     device: str = "auto"
     amp: bool = True
     amp_dtype: str = "auto"
+    lora_rank: int = 0
+    lora_alpha: float = 16.0
+    lora_dropout: float = 0.0
+    lora_learning_rate: float = 1e-5
+    encoder_grad_checkpointing: bool = False
     num_workers: int = 0
     cpu_threads: int = 4
 
@@ -98,9 +104,31 @@ class Config:
             raise ValueError("normalization must be group or none")
         if self.amp_dtype not in ("auto", "bfloat16", "float16"):
             raise ValueError("amp_dtype must be auto, bfloat16 or float16")
+        if self.lora_rank < 0:
+            raise ValueError("lora_rank must be nonnegative (0 disables LoRA)")
+        if self.lora_rank and self.encoder != "uni2":
+            raise ValueError("LoRA requires --encoder uni2")
+        if not all(
+            isfinite(value) and value > 0 for value in (self.lora_alpha, self.lora_learning_rate)
+        ):
+            raise ValueError("lora_alpha and lora_learning_rate must be finite and positive")
+        if not 0 <= self.lora_dropout < 1:
+            raise ValueError("lora_dropout must be in [0, 1)")
+        if self.encoder_grad_checkpointing and not self.lora_rank:
+            raise ValueError("encoder_grad_checkpointing requires LoRA")
 
     def to_dict(self) -> dict:
         result = asdict(self)
+        if not self.lora_rank:
+            # Do not change the saved configuration of existing frozen/RGB runs.
+            for key in (
+                "lora_rank",
+                "lora_alpha",
+                "lora_dropout",
+                "lora_learning_rate",
+                "encoder_grad_checkpointing",
+            ):
+                del result[key]
         # Keep existing CV configurations compatible with saved experiments.
         if self.holdout_case_id is None:
             del result["holdout_case_id"]

@@ -219,6 +219,12 @@ def load_checkpoint_model(checkpoint: dict, device: torch.device) -> torch.nn.Mo
         model = UNet(**model_settings).to(device)
     elif architecture == "token_decoder_v1":
         model = TokenDecoder(**model_settings).to(device)
+    elif architecture == "uni2_lora_segmentation_v1":
+        from prostate.lora_model import Uni2LoRASegmenter
+
+        model = Uni2LoRASegmenter(**model_settings, device=device)
+        model.load_adapter_state(checkpoint)
+        return model
     else:
         raise ValueError(f"Unsupported checkpoint architecture: {architecture}")
     model.load_state_dict(checkpoint["model_state"])
@@ -254,7 +260,7 @@ def predict_image(
                 "Archive prediction uses its saved inference_tile_size, not patch-size/halo"
             )
         labels = predict_archive_tiled(model, rgb, npy_path, settings, device)
-    elif architecture in ("unet_v1", "unet_groupnorm_v2"):
+    elif architecture in ("unet_v1", "unet_groupnorm_v2", "uni2_lora_segmentation_v1"):
         labels = predict_tiled(model, rgb, npy_path, size, context, device, **amp_kwargs)
     elif architecture == "token_decoder_v1":
         from prostate.extractor import load_encoder

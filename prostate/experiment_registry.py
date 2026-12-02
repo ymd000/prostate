@@ -265,7 +265,7 @@ def _inference_block(config: dict[str, Any], recipe: str) -> dict[str, Any]:
 
 def _model_and_training_block(config: dict[str, Any], recipe: str) -> dict[str, Any]:
     is_archive = recipe == "archive_random_v1"
-    return {
+    result = {
         "model_name": config.get("model_name", "unet_baseline" if not is_archive else None),
         "encoder": config.get("encoder", "none"),
         "pretrained": config.get("pretrained"),
@@ -286,6 +286,18 @@ def _model_and_training_block(config: dict[str, Any], recipe: str) -> dict[str, 
         "input_normalization": config.get("input_normalization"),
         "gradient_clip": config.get("gradient_clip"),
     }
+    if config.get("lora_rank", 0):
+        result["model_name"] = "uni2_lora_segmentation"
+        result["encoder_adaptation"] = {
+            "method": "lora_attention_qkv",
+            "rank": config["lora_rank"],
+            "alpha": config.get("lora_alpha"),
+            "dropout": config.get("lora_dropout"),
+            "learning_rate": config.get("lora_learning_rate"),
+            "gradient_checkpointing": config.get("encoder_grad_checkpointing"),
+            "training_input": "rgb_online_augmented_before_encoder",
+        }
+    return result
 
 
 def _primary_result(metrics: dict[str, Any]) -> dict[str, Any] | None:

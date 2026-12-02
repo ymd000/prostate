@@ -242,6 +242,44 @@ checkpointにはencoder名、tokenの次元数と画素間隔も保存するた�
 `predict`・`evaluate`・`evaluate-train`・`--resume` は保存されたUNI2の設定を使います。
 主指標と分割方法は既存と共通の、OOF症例平均foreground macro IoU・症例単位5-foldです。
 
+### UNI2のLoRA適応（RGBから直接学習）
+
+`--encoder uni2 --lora-rank 8` でLoRA学習に切り替えます。
+`wsi-toolbox` のUNI2プリセットで元のモデルを読み、各Transformer blockの
+attentionの `qkv` 線形層にLoRAを挿入します。Q・K・Vの結合射影全体が対象です。
+元のUNI2重みは凍結し、LoRAと現行CNN decoderを学習します。
+LoRAはAをランダム、Bをゼロで初期化し、追加項を `alpha / rank` 倍します。
+
+```bash
+export HF_HUB_CACHE="$PWD/outputs/cache/huggingface/hub"
+
+# extract不要。元画像の224pxグリッドを全て巡回して学習
+uv run python -m prostate cv --encoder uni2 --lora-rank 8 \
+  --lora-alpha 16 --lora-learning-rate 0.00001 --learning-rate 0.0001 \
+  --patch-size 224 --batch-size 1 --epochs 20 --device cuda \
+  --encoder-grad-checkpointing \
+  --run-dir outputs/uni2-224-lora-r8-cv
+```
+
+`--lora-rank` の既定値は0で、従来の凍結特徴キャッシュ経路を使います。
+LoRA有効時はH5特徴を読みません。RGBに既存の回転・反転を適用してから
+毎batchでencodeし、encoderへ勾配を流すため、凍結キャッシュ版より計算量が増えます。
+`--lora-dropout` は既定0、LoRAの学習率は既定0.00001です。
+decoderの学習率は従来どおり `--learning-rate`（既定0.0001）で指定します。
+クラス重みは既定noneのままで、必要なら `--class-weighting inverse-sqrt` を使えます。
+
+`--encoder-grad-checkpointing` はencoderの中間活性を再計算し、メモリ使用量を抑えます。
+指定しなければ通常のforward/backwardを使います。AMP・末尾batch・画像外ラベルの
+無視・訓練側指標・最終checkpointの訓練側評価は既存の設定と共通です。
+各foldで元のUNI2からLoRAとdecoderを初期化し、OOF側をepoch選択に使いません。
+
+checkpointにはLoRA、decoder、入力正規化、モデル設定、学習対象症例を保存し、
+大きな元UNI2重みは複製しません。元重みのSHA-256も保存し、復元時に一致を確認します。
+`predict`・`evaluate`・`evaluate-train` には学習時と同じ元UNI2重みへのアクセスが必要です。
+`--resume` は最終checkpointから推論・評価を再開します。
+最終checkpointがないfoldは、既存と同様に最初から学習します。
+LoRAのrank・alphaなどの設定は実験レジストリにも記録します。
+
 ### 大きい入力での比較（1024px）
 
 現在利用している `wsi-toolbox` のGigaPath-Flashは `dynamic_img_size=True` です。

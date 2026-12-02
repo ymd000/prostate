@@ -55,7 +55,13 @@ def _training_arguments(parser: argparse.ArgumentParser, include_folds: bool = T
     parser.add_argument(
         "--patch-size", type=int, help="RGB tile size (default: UNI2=224; other models=256)"
     )
-    for name in ("learning_rate", "weight_decay"):
+    for name in (
+        "learning_rate",
+        "weight_decay",
+        "lora_alpha",
+        "lora_dropout",
+        "lora_learning_rate",
+    ):
         parser.add_argument(
             f"--{name.replace('_', '-')}", type=float, default=getattr(defaults, name)
         )
@@ -73,6 +79,17 @@ def _training_arguments(parser: argparse.ArgumentParser, include_folds: bool = T
         help="Feature cache (default: UNI2=outputs/tokens-uni2; others=outputs/tokens)",
     )
     parser.add_argument("--encoder", choices=("none", *ENCODER_SPECS), default=defaults.encoder)
+    parser.add_argument(
+        "--lora-rank",
+        type=int,
+        default=defaults.lora_rank,
+        help="UNI2 attention QKV LoRA rank; 0 uses frozen cached features (default)",
+    )
+    parser.add_argument(
+        "--encoder-grad-checkpointing",
+        action="store_true",
+        help="Recompute the UNI2 forward during backward to save memory in LoRA training",
+    )
     parser.add_argument(
         "--class-weighting",
         choices=("none", "inverse-sqrt"),

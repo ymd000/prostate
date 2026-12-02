@@ -107,6 +107,8 @@ def prepare_run(config: Config | ArchiveConfig) -> tuple[list[Sample], dict[str,
 def extract_run(config: Config, batch_size: int = 8):
     from prostate.extractor import extract_dataset
 
+    if config.lora_rank:
+        raise ValueError("LoRA trains directly from RGB. Run cv/holdout without an extract step.")
     if config.encoder not in ENCODER_SPECS:
         raise ValueError("extract requires --encoder gigapath-flash or --encoder uni2")
     samples = prepare_dataset(config.data_dir, config.cache_dir)
@@ -151,7 +153,7 @@ def _run_splits(config: Config | ArchiveConfig, selected: list[int], resume: boo
     split = prediction_split(config.to_dict())
 
     encoder_bundle = None
-    if config.encoder in ENCODER_SPECS:
+    if config.encoder in ENCODER_SPECS and not getattr(config, "lora_rank", 0):
         from prostate.extractor import load_encoder
 
         token_samples = [
@@ -235,6 +237,10 @@ def _run_splits(config: Config | ArchiveConfig, selected: list[int], resume: boo
             from prostate.archive_train import train_archive_fold
 
             model = train_archive_fold(training, config, fold, device)
+        elif getattr(config, "lora_rank", 0):
+            from prostate.lora_train import train_lora_fold
+
+            model = train_lora_fold(training, config, fold, device)
         elif config.encoder in ENCODER_SPECS:
             model = train_token_fold(training, config, fold, device)
         else:
