@@ -189,6 +189,8 @@ def _training_fingerprint(training_fields: dict[str, Any]) -> str:
 
 
 def _recipe_of(config: dict[str, Any]) -> str:
+    if config.get("evaluation_protocol") == "vista_zero_shot_v1":
+        return "vista_zero_shot_v1"
     sampling = config.get("patch_sampling")
     if sampling in {"full_grid_v1", "archive_random_v1"}:
         return sampling
@@ -202,6 +204,8 @@ def _recipe_of(config: dict[str, Any]) -> str:
 
 def _sampling_block(config: dict[str, Any], recipe: str, unknowns: list[str]) -> dict[str, Any]:
     patch_size = config.get("patch_size")
+    if recipe == "vista_zero_shot_v1":
+        return {"method": "none", "description": "公開VISTA重みの凍結推論。追加学習なし。"}
     if recipe == "full_grid_v1":
         return {
             "method": "full_grid_v1",
@@ -244,6 +248,18 @@ def _sampling_block(config: dict[str, Any], recipe: str, unknowns: list[str]) ->
 
 
 def _inference_block(config: dict[str, Any], recipe: str) -> dict[str, Any]:
+    if recipe == "vista_zero_shot_v1":
+        return {
+            "tile_size_px": config.get("patch_size"),
+            "halo_px": config.get("halo"),
+            "model_input_size_px": config.get("model_input_size"),
+            "tiling": "non_overlapping_grid_with_halo",
+            "padding": "reflect_within_halo",
+            "threshold": config.get("threshold"),
+            "prompts": config.get("prompts"),
+            "model_revision": config.get("model_revision"),
+            "box_prompts": False,
+        }
     if recipe == "full_grid_v1":
         return {
             "tile_size_px": config.get("patch_size"),
@@ -264,6 +280,17 @@ def _inference_block(config: dict[str, Any], recipe: str) -> dict[str, Any]:
 
 
 def _model_and_training_block(config: dict[str, Any], recipe: str) -> dict[str, Any]:
+    if recipe == "vista_zero_shot_v1":
+        return {
+            "model_name": "vista-path",
+            "pretrained": True,
+            "training_performed": False,
+            "epochs": 0,
+            "seed": config.get("seed"),
+            "optimizer": None,
+            "amp": config.get("amp"),
+            "amp_dtype": config.get("amp_dtype"),
+        }
     is_archive = recipe == "archive_random_v1"
     result = {
         "model_name": config.get("model_name", "unet_baseline" if not is_archive else None),
@@ -483,6 +510,9 @@ def _collect_source_files(exp_dir: Path) -> dict[str, str]:
         "oof_images.json",
         "holdout_metrics.json",
         "holdout_images.json",
+        "zero_shot_metrics.json",
+        "zero_shot_images.json",
+        "vista_models.json",
         "train_metrics.json",
         "train_images.json",
     ]
@@ -529,8 +559,15 @@ def _build_primary_record(
         if (exp_dir / "train_metrics.json").is_file()
         else {}
     )
-    primary_metrics = oof or holdout
-    evaluation_split = "oof" if oof else ("holdout" if holdout else None)
+    zero_shot = (
+        _read_json(exp_dir / "zero_shot_metrics.json")
+        if (exp_dir / "zero_shot_metrics.json").is_file()
+        else {}
+    )
+    primary_metrics = oof or holdout or zero_shot
+    evaluation_split = (
+        "oof" if oof else ("holdout" if holdout else ("zero_shot" if zero_shot else None))
+    )
     data = _data_block(exp_dir, manifest, unknowns)
     if config.get("n_splits"):
         data["n_splits"] = config["n_splits"]
@@ -544,7 +581,7 @@ def _build_primary_record(
         "experiment_id": _build_experiment_id(source_id, relative),
         "experiment_name": exp_dir.name,
         "schema_version": 1,
-        "kind": "training_run",
+        "kind": "frozen_evaluation" if zero_shot else "training_run",
         "source_id": source_id,
         "git_commit": None,
         "import": {

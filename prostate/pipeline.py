@@ -10,9 +10,17 @@ import torch
 from tqdm import tqdm
 
 from prostate.archive_metrics import archive_prediction_current
-from prostate.config import ENCODER_SPECS, ArchiveConfig, ArchiveEvaluationConfig, Config
+from prostate.config import (
+    ENCODER_SPECS,
+    VISTA_PROTOCOL,
+    ArchiveConfig,
+    ArchiveEvaluationConfig,
+    Config,
+    VistaConfig,
+)
 from prostate.data import CLASS_NAMES, Sample, prepare_dataset
-from prostate.evaluation import evaluate_prediction, evaluate_run
+from prostate.evaluation import evaluate_prediction
+from prostate.evaluation import evaluate_run as _evaluate_trained_run
 from prostate.folds import (
     assign_folds,
     assign_holdout,
@@ -59,7 +67,9 @@ def _save_training_config(config: Config | ArchiveConfig):
         _save_fixed(path, json.dumps(config.to_dict(), indent=2) + "\n")
 
 
-def prepare_run(config: Config | ArchiveConfig) -> tuple[list[Sample], dict[str, int]]:
+def prepare_run(
+    config: Config | ArchiveConfig | VistaConfig,
+) -> tuple[list[Sample], dict[str, int]]:
     samples = prepare_dataset(config.data_dir, config.cache_dir)
     holdout = config.holdout_case_id is not None
     assignment = (
@@ -102,6 +112,40 @@ def prepare_run(config: Config | ArchiveConfig) -> tuple[list[Sample], dict[str,
         training = [sample for sample in samples if assignment[sample.image_id] == -1]
         print(f"Training: {len(training)} images, {len({s.case_id for s in training})} cases")
     return samples, assignment
+
+
+def run_vista(config: VistaConfig, *, saved_only: bool = False) -> dict:
+    from prostate.vista_evaluation import evaluate_vista_samples
+
+    samples, assignments = prepare_run(config)
+    _save_fixed(config.run_dir / "config.json", json.dumps(config.to_dict(), indent=2) + "\n")
+    return evaluate_vista_samples(config, samples, assignments, saved_only=saved_only)
+
+
+def evaluate_vista_run(run_dir: Path, requested_device: str, *, saved_only: bool = False) -> dict:
+    from dataclasses import fields
+
+    from prostate.training_evaluation import read_run
+    from prostate.vista_evaluation import evaluate_vista_samples
+
+    settings, samples, assignments = read_run(run_dir)
+    config = VistaConfig(**{f.name: settings[f.name] for f in fields(VistaConfig) if f.init})
+    if config.run_dir.resolve() != run_dir.resolve():
+        raise ValueError("VISTA evaluation requires the original run-dir; use vista for a new run")
+    return evaluate_vista_samples(
+        config, samples, assignments, saved_only=saved_only, requested_device=requested_device
+    )
+
+
+def evaluate_run(
+    run_dir: Path, *, infer_missing: bool = False, requested_device: str = "auto"
+) -> dict:
+    settings = json.loads((run_dir / "config.json").read_text())
+    if settings.get("evaluation_protocol") == VISTA_PROTOCOL:
+        return evaluate_vista_run(run_dir, requested_device, saved_only=not infer_missing)
+    return _evaluate_trained_run(
+        run_dir, infer_missing=infer_missing, requested_device=requested_device
+    )
 
 
 def extract_run(config: Config, batch_size: int = 8):

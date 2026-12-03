@@ -32,6 +32,80 @@ ENCODER_SPECS = {
     "uni2": EncoderSpec(token_dim=1536, token_size=14, patch_size=224),
 }
 
+VISTA_REPO_ID = "zhihuanglab/VISTA-PATH"
+VISTA_REVISION = "972a3c630868f2c488887feab412cc69525d5804"
+VISTA_PROTOCOL = "vista_zero_shot_v1"
+
+
+@dataclass(frozen=True)
+class VistaConfig:
+    """Frozen, text-conditioned inference; folds are reporting groups, not training."""
+
+    data_dir: Path = Path("data/completed")
+    cache_dir: Path = Path("outputs/cache")
+    run_dir: Path = Path("outputs/vista-path-zero-shot")
+    probability_dir: Path | None = None
+    model_dir: Path | None = None
+    model_cache_dir: Path = Path("outputs/cache/vista-path")
+    model_revision: str = VISTA_REVISION
+    prompts: tuple[str, ...] = ("benign tissue", "G3_Mask", "G4_Mask", "G5_Mask")
+    threshold: float = 0.5
+    patch_size: int = 1024
+    halo: int = 128
+    n_splits: int = 5
+    seed: int = 42
+    device: str = "auto"
+    amp: bool = True
+    amp_dtype: str = "auto"
+    cpu_threads: int = 4
+    model_name: str = field(default="vista-path", init=False)
+    evaluation_protocol: str = field(default=VISTA_PROTOCOL, init=False)
+    model_input_size: int = field(default=512, init=False)
+    holdout_case_id: None = field(default=None, init=False)
+
+    def __post_init__(self):
+        for name in ("data_dir", "cache_dir", "run_dir", "model_cache_dir"):
+            object.__setattr__(self, name, Path(getattr(self, name)))
+        for name in ("probability_dir", "model_dir"):
+            if getattr(self, name) is not None:
+                object.__setattr__(self, name, Path(getattr(self, name)))
+        if self.probability_dir is None:
+            object.__setattr__(self, "probability_dir", self.run_dir / "probabilities")
+        object.__setattr__(self, "prompts", tuple(self.prompts))
+        if len(self.prompts) != 4 or any(not p.strip() for p in self.prompts):
+            raise ValueError("VISTA requires four nonempty prompts: non_cancer, GP3, GP4, GP5")
+        if len(set(self.prompts)) != 4:
+            raise ValueError("VISTA class prompts must be distinct")
+        if not isfinite(self.threshold) or not 0 <= self.threshold <= 1:
+            raise ValueError("threshold must be finite and in [0, 1]")
+        if self.patch_size < 1 or not 0 <= self.halo < self.patch_size / 2:
+            raise ValueError("patch_size must be positive and 0 <= halo < patch_size / 2")
+        if self.n_splits < 2 or self.seed < 0 or self.cpu_threads < 1:
+            raise ValueError("Need n_splits >= 2, seed >= 0 and cpu_threads >= 1")
+        if self.device not in ("auto", "cpu", "cuda"):
+            raise ValueError("device must be auto, cpu or cuda")
+        if self.amp_dtype not in ("auto", "bfloat16", "float16"):
+            raise ValueError("amp_dtype must be auto, bfloat16 or float16")
+        if len(self.model_revision) != 40 or any(
+            c not in "0123456789abcdef" for c in self.model_revision
+        ):
+            raise ValueError("model_revision must be a pinned 40-character Hugging Face commit")
+
+    def to_dict(self) -> dict:
+        result = asdict(self)
+        del result["holdout_case_id"]
+        result["prompts"] = list(self.prompts)
+        for name in (
+            "data_dir",
+            "cache_dir",
+            "run_dir",
+            "probability_dir",
+            "model_dir",
+            "model_cache_dir",
+        ):
+            result[name] = str(Path(result[name]).resolve()) if result[name] is not None else None
+        return result
+
 
 @dataclass(frozen=True)
 class Config:

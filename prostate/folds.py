@@ -45,6 +45,8 @@ def evaluation_folds(settings: dict) -> range:
 
 
 def prediction_split(settings: dict) -> str:
+    if settings.get("evaluation_protocol") == "vista_zero_shot_v1":
+        return "zero_shot"
     return "holdout" if settings.get("holdout_case_id") else "oof"
 
 

@@ -140,14 +140,14 @@ def test_cli_filter_limit_and_custom_output(tmp_path, capsys):
 
 def test_missing_predictions_and_mismatched_shapes_fail_clearly(tmp_path):
     run_dir = make_run(tmp_path)
-    with pytest.raises(ValueError, match="No saved OOF"):
+    with pytest.raises(ValueError, match="No saved evaluation"):
         generate_thumbnails(run_dir, image_ids=["unknown"])
     prediction = run_dir / "oof" / "case0_1.npy"
     np.save(prediction, np.zeros((3, 3), dtype=np.uint8))
     with pytest.raises(ValueError, match="geometry mismatch"):
         generate_thumbnails(run_dir, image_ids=["case0_1"])
     prediction.unlink()
-    with pytest.raises(FileNotFoundError, match="Missing OOF"):
+    with pytest.raises(FileNotFoundError, match="Missing prediction"):
         generate_thumbnails(run_dir, image_ids=["case0_1"])
 
 

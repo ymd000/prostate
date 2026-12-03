@@ -242,6 +242,71 @@ checkpointにはencoder名、tokenの次元数と画素間隔も保存するた�
 `predict`・`evaluate`・`evaluate-train`・`--resume` は保存されたUNI2の設定を使います。
 主指標と分割方法は既存と共通の、OOF症例平均foreground macro IoU・症例単位5-foldです。
 
+### VISTA-PATH単体の5クラス評価（追加学習なし）
+
+公式VISTA-PATHを凍結し、`benign tissue`、`G3_Mask`、`G4_Mask`、`G5_Mask` の
+4つの文章指定から独立した二値確率を得ます。最大確率が閾値を**超える**画素は
+そのクラスへ、全て閾値以下の画素は `non_gland`（ID 0）へ割り当てます。
+同率ならnon_cancer→GP3→GP4→GP5の順で先のクラスを選びます。
+4確率の合計で背景確率を作る計算は行いません。
+
+```bash
+uv run python -m prostate vista --device cuda --threshold 0.5 \
+  --run-dir outputs/vista-path-t05
+```
+
+初回はHugging Faceの `zhihuanglab/VISTA-PATH` から公式コード・重み・LICENSEを
+`outputs/cache/vista-path/` に取得します。既定の版は
+`972a3c630868f2c488887feab412cc69525d5804` に固定しています。
+PLIP、Mask2Former、SAMの初期化用ファイルも同じキャッシュに取得します。
+モデルコードや重みはこのGitリポジトリへ同梱しません。
+利用条件は [公式LICENSE](https://huggingface.co/zhihuanglab/VISTA-PATH/blob/main/LICENSE) を参照してください。
+取得済みの公式snapshotは `--model-dir /path/to/snapshot` でも指定できます。
+その場合も初期化用の基盤モデル・tokenizer等はキャッシュに必要です。
+公式が指定するtransformersの版は4.46.1です。現在の5系での位置埋め込みAPIの変更には
+互換処理を用意しています。公式指定版を使う場合は
+`uv run --with 'transformers==4.46.1' python -m prostate vista ...` として実行できます。
+
+既定では元画像の1024pxタイル・halo 128pxを読み、512×512へリサイズして推論します。
+中央768pxを元画像座標で結合し、端も保持します。RGBタイルの大きさは `--patch-size`、
+haloは `--halo` で変更できます。モデル入力は公開重みに合わせて512×512固定です。
+位置指定、正解由来のbox、組織マスクによる足切りは使いません。
+各タイルで4クラスを順次forwardするため、メモリ量は1クラス分で、計算は4回です。
+
+`--non-cancer-prompt`、`--gp3-prompt`、`--gp4-prompt`、`--gp5-prompt` でクラス名を
+変更できます。実際に与える文章は公式形式の `an image of {クラス名}` です。
+GP5はGP3/4に倣って指定した未検証のpromptで、学習済みクラスであるとは仮定しません。
+また、`benign tissue` とこのデータの良性腺領域が一致するかも検証対象です。
+
+4クラスの確率はfloat32の `(4, H, W)` NPYで `probabilities/` に保存します。
+必要容量の目安は合計画素数×16バイトです。モデル版・prompt・タイル条件・元画像の
+情報をsidecarへ保存し、異なる条件のキャッシュの使い回しを拒否します。
+同じコマンドを再実行すると、完了済みの確率を再利用します。
+新しい閾値の実験は別run-dirへ作り、同じ確率を指定できます。
+
+```bash
+uv run python -m prostate vista --saved-only --threshold 0.6 \
+  --probability-dir outputs/vista-path-t05/probabilities \
+  --run-dir outputs/vista-path-t06
+```
+
+`--saved-only` はモデルやGPUを読み込まず、確率からのラベル化と評価だけを実行します。
+元画像・prompt・タイル条件・AMP設定は元の確率と一致させてください。
+閾値は結果を見る前に固定し、OOF評価結果に合わせた最適化とは区別してください。
+
+出力は `zero_shot/*.npy`・`*.png`、`zero_shot_images.json`、`zero_shot_metrics.json`、
+`vista_models.json` です。症例平均foreground macro IoU、全5クラスの個別IoU、
+同じ症例単位分割でのfold別集計を出します。追加学習は行わず、foldは集計用のグループです。
+`is_oof=false` を明記し、訓練済みfoldモデルのOOFとは区別します。
+独立した4つの二値確率を5クラス確率に見せかけないため、archiveのsoft jac/diceは出しません。
+
+```bash
+uv run python -m prostate evaluate --saved-only --run-dir outputs/vista-path-t05
+uv run python -m prostate thumbnails --run-dir outputs/vista-path-t05
+```
+
+`collect-results` でも `frozen_evaluation` / `zero_shot` として取り込めます。
+
 ### UNI2のLoRA適応（RGBから直接学習）
 
 `--encoder uni2 --lora-rank 8` でLoRA学習に切り替えます。

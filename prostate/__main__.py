@@ -15,6 +15,7 @@ from prostate.config import (
     ArchiveConfig,
     ArchiveEvaluationConfig,
     Config,
+    VistaConfig,
 )
 from prostate.experiment_registry import collect_results
 from prostate.inference import predict_image
@@ -25,6 +26,7 @@ from prostate.pipeline import (
     prepare_run,
     run_cv,
     run_holdout,
+    run_vista,
 )
 from prostate.thumbnails import generate_thumbnails
 from prostate.train import resolve_device
@@ -146,6 +148,37 @@ def _archive_arguments(parser: argparse.ArgumentParser, include_holdout: bool = 
     parser.add_argument("--resume", action="store_true")
 
 
+def _vista_arguments(parser: argparse.ArgumentParser):
+    defaults = VistaConfig()
+    for name in (
+        "data_dir",
+        "cache_dir",
+        "run_dir",
+        "probability_dir",
+        "model_dir",
+        "model_cache_dir",
+    ):
+        parser.add_argument(
+            f"--{name.replace('_', '-')}",
+            type=Path,
+            default=None if name == "probability_dir" else getattr(defaults, name),
+        )
+    for name in ("patch_size", "halo", "n_splits", "seed", "cpu_threads"):
+        parser.add_argument(
+            f"--{name.replace('_', '-')}", type=int, default=getattr(defaults, name)
+        )
+    parser.add_argument("--model-revision", default=defaults.model_revision)
+    parser.add_argument("--threshold", type=float, default=defaults.threshold)
+    for name, prompt in zip(("non-cancer", "gp3", "gp4", "gp5"), defaults.prompts, strict=True):
+        parser.add_argument(f"--{name}-prompt", default=prompt)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--no-amp", dest="amp", action="store_false", default=True)
+    parser.add_argument("--amp-dtype", choices=("auto", "bfloat16", "float16"), default="auto")
+    parser.add_argument(
+        "--saved-only", action="store_true", help="Rethreshold cached scores without loading VISTA"
+    )
+
+
 def main(argv: list[str] | None = None):
     # Select the CV argument set first so recipe defaults are applied before explicit
     # overrides, and options belonging to the other recipe are rejected by argparse.
@@ -156,6 +189,10 @@ def main(argv: list[str] | None = None):
         description="Case-grouped CV or holdout, frozen encoders and segmentation"
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    vista = commands.add_parser(
+        "vista", help="Evaluate frozen VISTA with four prompts and background rejection"
+    )
+    _vista_arguments(vista)
     prepare = commands.add_parser("prepare", help="Cache RGB/labels and save case-level folds")
     _training_arguments(prepare)
     extract = commands.add_parser(
@@ -259,6 +296,33 @@ def main(argv: list[str] | None = None):
     predict.add_argument("--cpu-threads", type=int, default=4)
     args = parser.parse_args(argv)
     try:
+        if args.command == "vista":
+            options = {
+                item.name: getattr(args, item.name)
+                for item in fields(VistaConfig)
+                if item.init and item.name != "prompts"
+            }
+            options["prompts"] = tuple(
+                getattr(args, f"{name}_prompt") for name in ("non_cancer", "gp3", "gp4", "gp5")
+            )
+            summary = run_vista(VistaConfig(**options), saved_only=args.saved_only)
+            print(
+                json.dumps(
+                    {
+                        key: summary[key]
+                        for key in (
+                            "complete",
+                            "split",
+                            "images_evaluated",
+                            "cases_evaluated",
+                            "primary_case_mean",
+                            "fold_case_means",
+                        )
+                    },
+                    indent=2,
+                )
+            )
+            return
         if args.command == "archive-evaluate":
             config = ArchiveEvaluationConfig(
                 **{item.name: getattr(args, item.name) for item in fields(ArchiveEvaluationConfig)}

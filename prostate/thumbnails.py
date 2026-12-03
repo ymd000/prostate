@@ -1,4 +1,4 @@
-"""Render qualitative OOF comparisons from saved images and masks on CPU."""
+"""Render segmentation comparisons from saved images and masks on CPU."""
 
 import json
 import math
@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 from tqdm import tqdm
 
 from prostate.data import CLASS_NAMES, NUM_CLASSES, open_image
+from prostate.folds import prediction_split
 
 DISPLAY_COLORS = np.array(
     [[230, 230, 230], [0, 0, 0], [0, 0, 255], [0, 255, 0], [255, 0, 0]],
@@ -167,9 +168,9 @@ def _save_card(
     names = (
         "Input JPEG",
         "Ground truth",
-        "OOF prediction",
+        "Prediction",
         "GT overlay",
-        "OOF overlay",
+        "Prediction overlay",
         "Error density",
     )
     for index, (view, name) in enumerate(zip(views, names, strict=True)):
@@ -200,12 +201,12 @@ def _save_sheet(
     font = ImageFont.load_default(size=round(13 * scale))
     draw.text(
         (margin, round(12 * scale)),
-        f"{run_name} | OOF thumbnails | page {page}",
+        f"{run_name} | segmentation thumbnails | page {page}",
         fill="black",
         font=ImageFont.load_default(size=round(17 * scale)),
     )
     _legend(draw, round(40 * scale), scale)
-    for col, name in enumerate(("Input JPEG", "Ground truth", "OOF prediction", "Error density")):
+    for col, name in enumerate(("Input JPEG", "Ground truth", "Prediction", "Error density")):
         draw.text((margin + col * (side + gap), round(94 * scale)), name, fill="black", font=font)
     top = round(136 * scale)
     for (record, views), panel_height in zip(rows, panel_heights, strict=True):
@@ -227,11 +228,11 @@ def _select_records(
 ) -> list[dict]:
     available = {record["image_id"] for record in records}
     if len(available) != len(records):
-        raise ValueError("Duplicate image IDs in OOF evaluation")
+        raise ValueError("Duplicate image IDs in evaluation")
     if image_ids:
         unknown = set(image_ids) - available
         if unknown:
-            raise ValueError(f"No saved OOF evaluation for: {', '.join(sorted(unknown))}")
+            raise ValueError(f"No saved evaluation for: {', '.join(sorted(unknown))}")
         records = [record for record in records if record["image_id"] in image_ids]
 
     def key(record):
@@ -268,21 +269,28 @@ def generate_thumbnails(
     if tuple(manifest["classes"]) != CLASS_NAMES:
         raise ValueError("Manifest class order does not match the display legend")
     samples = {sample["image_id"]: sample for sample in manifest["samples"]}
+    settings = (
+        json.loads((run_dir / "config.json").read_text())
+        if (run_dir / "config.json").exists()
+        else {}
+    )
+    split = prediction_split(settings)
     records = _select_records(
-        json.loads((run_dir / "oof_images.json").read_text()), sort, limit, image_ids
+        json.loads((run_dir / f"{split}_images.json").read_text()), sort, limit, image_ids
     )
     if not records:
-        raise ValueError("No completed OOF images are available")
+        raise ValueError("No completed evaluation images are available")
     for record in records:
         image_id = record["image_id"]
         if Path(image_id).name != image_id or image_id not in samples:
-            raise ValueError(f"Invalid OOF image ID: {image_id}")
-        if not (run_dir / "oof" / f"{image_id}.npy").is_file():
-            raise FileNotFoundError(f"Missing OOF prediction: {image_id}")
+            raise ValueError(f"Invalid evaluation image ID: {image_id}")
+        if not (run_dir / split / f"{image_id}.npy").is_file():
+            raise FileNotFoundError(f"Missing prediction: {image_id}")
     destination = output_dir if output_dir is not None else run_dir / "thumbnails"
     destination.mkdir(parents=True, exist_ok=True)
     index = {
         "run_dir": str(run_dir.resolve()),
+        "evaluation_split": split,
         "sort": sort,
         "images_generated": len(records),
         "max_side": max_side,
@@ -299,10 +307,12 @@ def generate_thumbnails(
     }
     rows = []
     contact_side = min(contact_side, max_side)
-    for position, record in enumerate(tqdm(records, desc="Rendering OOF thumbnails"), start=1):
+    for position, record in enumerate(
+        tqdm(records, desc="Rendering segmentation thumbnails"), start=1
+    ):
         image_id = record["image_id"]
         sample = samples[image_id]
-        prediction = run_dir / "oof" / f"{image_id}.npy"
+        prediction = run_dir / split / f"{image_id}.npy"
         views = _views(sample, prediction, max_side)
         card_path = Path("images") / f"{image_id}.jpg"
         _save_card(views, record, run_dir.name, destination / card_path, max_side, jpeg_quality)
