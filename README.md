@@ -251,7 +251,8 @@ checkpointにはencoder名、tokenの次元数と画素間隔も保存するた�
 4確率の合計で背景確率を作る計算は行いません。
 
 ```bash
-uv run python -m prostate vista --device cuda --threshold 0.5 \
+uv run --with 'transformers==4.46.1' --with 'huggingface-hub==0.36.2' \
+  python -m prostate vista --device cuda --threshold 0.5 \
   --run-dir outputs/vista-path-t05
 ```
 
@@ -263,9 +264,10 @@ PLIP、Mask2Former、SAMの初期化用ファイルも同じキャッシュに�
 利用条件は [公式LICENSE](https://huggingface.co/zhihuanglab/VISTA-PATH/blob/main/LICENSE) を参照してください。
 取得済みの公式snapshotは `--model-dir /path/to/snapshot` でも指定できます。
 その場合も初期化用の基盤モデル・tokenizer等はキャッシュに必要です。
-公式が指定するtransformersの版は4.46.1です。現在の5系での位置埋め込みAPIの変更には
-互換処理を用意しています。公式指定版を使う場合は
-`uv run --with 'transformers==4.46.1' python -m prostate vista ...` として実行できます。
+公式が指定するtransformersの版は4.46.1です。5系はSwin等の重み構造が変わり、
+公開checkpointと一致しません。モデル取得前にバージョンを確認し、4.46.1以外は停止します。
+`uv run --with ...` はこのコマンド用の一時環境を使い、既存の `.venv`・`uv.lock` を変更しません。
+初回の一時環境の準備にはネット接続が必要です。保存済み確率だけの再評価にはこの指定は不要です。
 
 既定では元画像の1024pxタイル・halo 128pxを読み、512×512へリサイズして推論します。
 中央768pxを元画像座標で結合し、端も保持します。RGBタイルの大きさは `--patch-size`、

@@ -89,7 +89,7 @@ def test_predictor_uses_four_texts_no_boxes_and_binary_softmax():
         return {"input_ids": torch.arange(4)[:, None], "attention_mask": torch.ones(4, 1)}
 
     def processor(images, **kwargs):
-        assert images.dtype == np.uint8 and not kwargs["do_resize"] and not kwargs["do_pad"]
+        assert images.dtype == np.uint8 and not kwargs["do_resize"]
         return {"pixel_values": torch.from_numpy(images.transpose(2, 0, 1).copy())[None].float()}
 
     core = Core()
@@ -234,27 +234,25 @@ def test_results_can_be_collected_and_visualized(vista_run, tmp_path):
     assert index["evaluation_split"] == "zero_shot"
 
 
-def test_transformers_position_adapter_preserves_real_embedding_values():
-    import inspect
-    from types import SimpleNamespace
+@pytest.mark.parametrize("installed", ["5.24.0", "4.57.0", "4.46.0"])
+def test_unsupported_runtime_fails_before_any_model_download(installed, monkeypatch):
+    from prostate.vista_model import load_vista
 
-    from transformers.models.mask2former.modeling_mask2former import (
-        Mask2FormerSinePositionEmbedding,
-    )
+    def unexpected_download(*args, **kwargs):
+        raise AssertionError("Unsupported versions must fail before model download")
 
-    from prostate.vista_model import adapt_transformers
+    monkeypatch.setattr("prostate.vista_model.version", lambda name: installed)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", unexpected_download)
+    with pytest.raises(ValueError, match="uv run --with 'transformers==4.46.1'") as error:
+        load_vista(VistaConfig(), torch.device("cpu"))
+    assert f"found {installed}" in str(error.value)
 
-    embedding = Mask2FormerSinePositionEmbedding(num_position_features=16, normalize=True)
-    features = torch.randn(1, 32, 7, 9)
-    if "shape" in inspect.signature(embedding.forward).parameters:
-        expected = embedding(features.shape, features.device, features.dtype)
-    else:
-        expected = embedding(features, None)
-    model = SimpleNamespace(transformer_module=SimpleNamespace(position_embedder=embedding))
-    adapt_transformers(model)
-    actual = model.transformer_module.position_embedder(features, None)
-    torch.testing.assert_close(actual, expected)
-    assert not model.transformer_module.position_embedder.state_dict()
+
+def test_reference_runtime_is_accepted(monkeypatch):
+    from prostate.vista_model import validate_vista_runtime
+
+    monkeypatch.setattr("prostate.vista_model.version", lambda name: "4.46.1")
+    validate_vista_runtime()
 
 
 def test_cli_vista_uses_chosen_run_and_default_prompts(vista_run):
@@ -330,6 +328,9 @@ def test_pinned_loader_restores_freezes_and_records_provenance(tmp_path, monkeyp
         }
 
     monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot)
+    monkeypatch.setattr(
+        "prostate.vista_model.version", lambda name: "4.46.1" if name == "transformers" else "test"
+    )
     monkeypatch.setattr("prostate.vista_model.import_official_model", lambda *args: Core)
     monkeypatch.setattr(AutoImageProcessor, "from_pretrained", lambda *args, **kwargs: processor)
     monkeypatch.setattr(CLIPTokenizer, "from_pretrained", lambda *args, **kwargs: tokenizer)

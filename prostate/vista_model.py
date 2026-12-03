@@ -2,7 +2,6 @@
 
 import hashlib
 import importlib.util
-import inspect
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
@@ -19,27 +18,19 @@ TEXT_TEMPLATE = "an image of {}"
 TEXT_MODEL = "vinid/plip"
 IMAGE_MODEL = "facebook/mask2former-swin-small-ade-semantic"
 SAM_MODEL = "facebook/sam-vit-base"
+TRANSFORMERS_VERSION = "4.46.1"
+VISTA_RUNTIME = "--with 'transformers==4.46.1' --with 'huggingface-hub==0.36.2'"
 
 
-class _PositionEmbeddingAdapter(torch.nn.Module):
-    """Bridge transformers 5's shape-based call to VISTA's tensor-based call."""
-
-    def __init__(self, embedding):
-        super().__init__()
-        self.embedding = embedding
-
-    def forward(self, features, mask=None):
-        return self.embedding(features.shape, features.device, features.dtype, mask=mask)
-
-
-def adapt_transformers(model):
-    embedding = model.transformer_module.position_embedder
-    parameters = inspect.signature(embedding.forward).parameters
-    if "shape" in parameters and "dtype" in parameters:
-        # This position encoder has no state, so the checkpoint keys stay intact.
-        if embedding.state_dict():
-            raise ValueError("Unexpected stateful Mask2Former positional embedding")
-        model.transformer_module.position_embedder = _PositionEmbeddingAdapter(embedding)
+def validate_vista_runtime():
+    """Forward compatibility alone cannot preserve the released checkpoint schema."""
+    installed = version("transformers")
+    if installed != TRANSFORMERS_VERSION:
+        raise ValueError(
+            f"VISTA requires transformers=={TRANSFORMERS_VERSION}; found {installed}. "
+            f"Run: uv run {VISTA_RUNTIME} python -m prostate vista [same arguments]. "
+            "No model files have been downloaded by this attempt."
+        )
 
 
 def file_sha256(path: Path) -> str:
@@ -96,8 +87,7 @@ def load_model_state(model: torch.nn.Module, path: Path):
     except RuntimeError as error:
         raise ValueError(
             "VISTA weights do not match the official model implementation. "
-            "Use code and weights from the same snapshot; the upstream reference uses "
-            "transformers==4.46.1 (uv run --with 'transformers==4.46.1' python -m prostate vista ...)."
+            f"Use code and weights from the same snapshot. Details: {error}"
         ) from error
 
 
@@ -124,7 +114,7 @@ class VistaPredictor:
         height, width = rgb.shape[:2]
         size = self.config.model_input_size
         resized = cv2.resize(rgb, (size, size), interpolation=cv2.INTER_LINEAR)
-        inputs = self.processor(images=resized, return_tensors="pt", do_resize=False, do_pad=False)[
+        inputs = self.processor(images=resized, return_tensors="pt", do_resize=False)[
             "pixel_values"
         ].to(self.device)
         maps = []
@@ -140,6 +130,7 @@ class VistaPredictor:
 
 
 def load_vista(config: VistaConfig, device: torch.device) -> VistaPredictor:
+    validate_vista_runtime()
     from huggingface_hub import snapshot_download
     from transformers import AutoImageProcessor, CLIPTokenizer
 
@@ -165,7 +156,6 @@ def load_vista(config: VistaConfig, device: torch.device) -> VistaPredictor:
         sam_pretrained=SAM_MODEL,
     )
     load_model_state(model, directory / "pytorch_model.bin")
-    adapt_transformers(model)
     predictor = VistaPredictor(
         model,
         AutoImageProcessor.from_pretrained(IMAGE_MODEL, cache_dir=str(config.model_cache_dir)),
