@@ -132,7 +132,14 @@ class VistaPredictor:
 def load_vista(config: VistaConfig, device: torch.device) -> VistaPredictor:
     validate_vista_runtime()
     from huggingface_hub import snapshot_download
-    from transformers import AutoImageProcessor, CLIPTokenizer
+    from transformers import AutoImageProcessor, CLIPTokenizerFast
+
+    # PLIP distributes tokenizer.json without slow-tokenizer vocab.json/merges.txt.
+    # Resolve the small input assets before constructing or downloading model weights.
+    tokenizer = CLIPTokenizerFast.from_pretrained(TEXT_MODEL, cache_dir=str(config.model_cache_dir))
+    processor = AutoImageProcessor.from_pretrained(
+        IMAGE_MODEL, cache_dir=str(config.model_cache_dir)
+    )
 
     directory = config.model_dir
     if directory is None:
@@ -158,8 +165,8 @@ def load_vista(config: VistaConfig, device: torch.device) -> VistaPredictor:
     load_model_state(model, directory / "pytorch_model.bin")
     predictor = VistaPredictor(
         model,
-        AutoImageProcessor.from_pretrained(IMAGE_MODEL, cache_dir=str(config.model_cache_dir)),
-        CLIPTokenizer.from_pretrained(TEXT_MODEL, cache_dir=str(config.model_cache_dir)),
+        processor,
+        tokenizer,
         config,
         device,
     )

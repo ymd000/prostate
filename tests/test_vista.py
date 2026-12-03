@@ -287,7 +287,11 @@ def test_cli_vista_uses_chosen_run_and_default_prompts(vista_run):
 def test_pinned_loader_restores_freezes_and_records_provenance(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from transformers import AutoImageProcessor, CLIPTokenizer
+    from tokenizers import Tokenizer
+    from tokenizers.models import BPE
+    from tokenizers.pre_tokenizers import Sequence, Whitespace
+    from tokenizers.trainers import BpeTrainer
+    from transformers import AutoImageProcessor
 
     from prostate.config import VISTA_REVISION
     from prostate.vista_model import file_sha256, load_vista
@@ -321,24 +325,36 @@ def test_pinned_loader_restores_freezes_and_records_provenance(tmp_path, monkeyp
     def processor(images, **kwargs):
         return {"pixel_values": torch.from_numpy(images.transpose(2, 0, 1).copy())[None].float()}
 
-    def tokenizer(texts, **kwargs):
-        return {
-            "input_ids": torch.zeros(4, 77, dtype=torch.long),
-            "attention_mask": torch.ones(4, 77, dtype=torch.long),
-        }
+    # Match PLIP's actual distribution: serialized fast tokenizer only, with no
+    # vocab.json/merges.txt. This catches the slow-tokenizer failure in production.
+    tokenizer_dir = tmp_path / "plip-tokenizer"
+    tokenizer_dir.mkdir()
+    tokenizer = Tokenizer(BPE(unk_token="<|endoftext|>"))
+    tokenizer.pre_tokenizer = Sequence([Whitespace()])
+    tokenizer.train_from_iterator(
+        ["an image of benign tissue G3_Mask G4_Mask G5_Mask"],
+        BpeTrainer(vocab_size=128, special_tokens=["<|startoftext|>", "<|endoftext|>"]),
+    )
+    tokenizer.save(str(tokenizer_dir / "tokenizer.json"))
+    (tokenizer_dir / "tokenizer_config.json").write_text(
+        json.dumps({"tokenizer_class": "CLIPTokenizerFast", "model_max_length": 77})
+    )
+    assert not (tokenizer_dir / "vocab.json").exists()
+    assert not (tokenizer_dir / "merges.txt").exists()
 
     monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot)
     monkeypatch.setattr(
         "prostate.vista_model.version", lambda name: "4.46.1" if name == "transformers" else "test"
     )
     monkeypatch.setattr("prostate.vista_model.import_official_model", lambda *args: Core)
+    monkeypatch.setattr("prostate.vista_model.TEXT_MODEL", str(tokenizer_dir))
     monkeypatch.setattr(AutoImageProcessor, "from_pretrained", lambda *args, **kwargs: processor)
-    monkeypatch.setattr(CLIPTokenizer, "from_pretrained", lambda *args, **kwargs: tokenizer)
     predictor = load_vista(
         VistaConfig(model_cache_dir=tmp_path / "cache", amp=False), torch.device("cpu")
     )
     assert not predictor.model.training and not predictor.model.bias.requires_grad
     assert predictor.model.bias.item() == 2
+    assert predictor.tokens["input_ids"].shape == (4, 77)
     maps = predictor(np.zeros((11, 13, 3), dtype=np.uint8))
     np.testing.assert_allclose(maps, torch.tensor(2.0).sigmoid().item())
     assert predictor.provenance["revision"] == VISTA_REVISION
